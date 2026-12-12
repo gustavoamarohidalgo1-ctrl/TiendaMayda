@@ -1,0 +1,31 @@
+serie,ronda,version,reapertura_ms,reporte_inicial_ms,reporte_repetido_ms,inventario_1_almacen_ms,actualizar_saldo_p50_ms,actualizar_saldo_p95_ms,fichas_reutilizadas
+inicial,1,original,93.723,160.216,168.054,59.54,108.947,124.341,1999
+inicial,1,optimizada,24.788,150.809,17.377,45.521,93.466,104.311,1999
+inicial,2,original,83.801,131.099,131.78,43.97,85.868,92.803,1999
+inicial,2,optimizada,16.595,210.79,23.585,48.771,102.44,151.619,1999
+inicial,3,original,107.267,146.932,145.894,49.454,89.171,102.06,1999
+inicial,3,optimizada,16.252,163.416,18.499,74.679,102.431,119.679,1999
+con R8,1,original,162.238,393.966,441.636,140.078,248.595,394.078,1999
+con R8,1,optimizada,24.766,416.489,36.151,100.197,184.637,359.589,1999
+con R8,2,original,256.944,256.61,240.31,140.472,234.597,357.406,1999
+con R8,2,optimizada,28.66,212.668,22.839,49.348,141.348,195.715,1999
+con R8,3,original,130.522,151.453,152.309,69.111,59.595,68.114,1999
+con R8,3,optimizada,18.91,219.593,26.611,119.26,193.629,389.132,1999
+final,1,original,40.058,83.105,81.505,32.708,57.998,61.214,1999
+final,1,optimizada,8.177,97.87,10.601,43.497,91.624,106.613,1999
+final,2,original,49.456,127.398,124.624,40.499,82.843,105.136,1999
+final,2,optimizada,11.589,126.019,13.406,36.13,55.665,61.629,1999
+final,3,original,95.118,155.71,158.787,59.877,71.647,75.412,1999
+final,3,optimizada,9.556,157.013,17.9,57.4,83.531,99.84,1999
+solo inventario,1,original,,,,26.672,50.292,59.253,1999
+solo inventario,1,optimizada,,,,27.984,54.002,123.551,1999
+solo inventario,2,original,,,,26.185,51.146,53.594,1999
+solo inventario,2,optimizada,,,,22.371,49.768,52.207,1999
+solo inventario,3,original,,,,26.44,51.561,53.167,1999
+solo inventario,3,optimizada,,,,22.856,53.133,75.357,1999
+solo inventario,4,original,,,,27.285,52.16,54.355,1999
+solo inventario,4,optimizada,,,,22.899,54.083,55.747,1999
+solo inventario,5,original,,,,26.792,53.056,56.333,1999
+solo inventario,5,optimizada,,,,36.401,81.21,100.435,1999
+solo inventario,6,original,,,,60.551,108.093,126.297,1999
+solo inventario,6,optimizada,,,,36.729,87.255,132.843,1999

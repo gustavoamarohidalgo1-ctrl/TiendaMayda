@@ -1,0 +1,112 @@
+--- /dev/null
++++ b/app/src/androidTest/java/com/facturastock/app/data/local/SpeedSample.kt
+@@ -0,0 +1,35 @@
++package com.facturastock.app.data.local
++
++import android.content.Context
++import android.util.Log
++import androidx.test.core.app.ApplicationProvider
++import androidx.test.ext.junit.runners.AndroidJUnit4
++import org.junit.Test
++import org.junit.runner.RunWith
++import java.util.UUID
++
++@RunWith(AndroidJUnit4::class)
++class SpeedSample {
++    @Test fun timeOpen() {
++        val context = ApplicationProvider.getApplicationContext<Context>()
++        val name = "speed-${UUID.randomUUID()}.db"
++        val samples = mutableListOf<Long>()
++        try {
++            repeat(36) { iteration ->
++                val start = System.nanoTime()
++                val room = FacturaStockDatabase.buildNamed(context, FailClosedSQLiteOpenHelperFactory(), name)
++                try {
++                    val db = room.openHelper.writableDatabase
++                    val elapsed = (System.nanoTime()-start)/1000
++                    if (iteration > 4) samples.add(elapsed)
++                    if (iteration == 0 || iteration == 35) {
++                        val ver = db.query("PRAGMA schema_version").use { it.moveToFirst(); it.getInt(0) }
++                        val guards = db.query("SELECT count(*) FROM sqlite_master WHERE type='trigger'").use { it.moveToFirst(); it.getInt(0) }
++                        Log.i("MaydaSpeed","step=$iteration schema=$ver triggers=$guards")
++                    }
++                } finally { room.close() }
++            }
++            Log.i("MaydaSpeed","room_open_us n=31 median=${samples.sorted()[15]} p95=${samples.sorted()[29]}")
++        } finally { context.deleteDatabase(name) }
++    }
++}
+--- a/app/src/androidTest/java/com/facturastock/app/data/repository/RoomReadPerformanceTest.kt
++++ b/app/src/androidTest/java/com/facturastock/app/data/repository/RoomReadPerformanceTest.kt
+@@ -230,6 +230,46 @@
+             assertEquals(0, repeated.iterations)
+             listOf(initial, costChanged, quantityChanged, priceChanged).forEach { assertEquals(1, it.iterations) }
+         }
++
++    @Test
++    fun benchmarkSpeedReport() = runBlocking<Unit> {
++        database.withTransaction {
++            repeat(1000) { index ->
++                insertSale(index, 1000L + index, 3)
++                database.inventoryDao().insertMovements((0..2).map { pos ->
++                    com.facturastock.app.data.local.entity.StockMovementEntity(
++                        movementId = UUID(2000L + index,pos.toLong()).toString(),
++                        businessId = BUSINESS.value, saleId = saleId(index),
++                        saleLineId = UUID(30L + index,pos.toLong()).toString(),
++                        productId = product(pos).productId, locationId = LOCATION, type = "SALE",
++                        quantityDelta = "-1", unitCost = "0.5", currencyCode = "PEN",
++                        idempotencyKey = "probe-$index-$pos", occurredAt = 1000L + index, createdAt = 1000L + index,
++                    )
++                })
++                if (index % 20 == 0) queries.clear()
++            }
++        }
++        fun repository() = RoomSaleRepository(database, AppClock { Instant.EPOCH },
++            com.facturastock.app.core.id.UuidGenerator { UUID.randomUUID() }, DefaultDispatcherProvider())
++        val repo = repository()
++        val current = repo.observePostedProfits(BUSINESS,Instant.EPOCH,Instant.ofEpochMilli(4000L)).first()
++        assertEquals(1000,current.size)
++        val times = mutableListOf<Long>()
++        val cold = mutableListOf<Long>()
++        repeat(15) { i ->
++            for (fresh in listOf(true, false)) {
++                queries.clear()
++                val target = if (fresh) repository() else repo
++                val start = System.nanoTime()
++                val result = target.observePostedProfits(BUSINESS,Instant.EPOCH,Instant.ofEpochMilli(4000L)).first()
++                val duration = (System.nanoTime()-start)/1000L
++                if (i > 3) (if (fresh) cold else times).add(duration)
++                assertEquals(current,result)
++                if (i == 14) android.util.Log.i("MaydaSpeed","report fresh=$fresh detail_queries="+queries.count { it.contains("AS movementQuantityDelta") })
++            }
++        }
++        android.util.Log.i("MaydaSpeed","report_1000x3_us n=11 fresh=${cold.sorted()[5]} repeat=${times.sorted()[5]}")
++    }
+ 
+     private suspend fun insertSale(
+         index: Int,
+--- a/app/src/androidTest/java/com/facturastock/app/data/repository/InventoryIncrementalReadPerformanceTest.kt
++++ b/app/src/androidTest/java/com/facturastock/app/data/repository/InventoryIncrementalReadPerformanceTest.kt
+@@ -325,6 +325,22 @@
+         }
+     }
+ 
++    @Test
++    fun benchmarkSingleWarehouse() = runBlocking<Unit> {
++        seed(BUSINESS, productCount = 2000)
++        database.openHelper.writableDatabase.execSQL("DELETE FROM inventory_balances WHERE locationId != ?",arrayOf(locationId(BUSINESS, 0)))
++        val times = mutableListOf<Long>()
++        repeat(15) { i ->
++            val start = System.nanoTime()
++            val result = repository.observeInventory(BUSINESS).first()
++            val t = (System.nanoTime() - start)/1000L
++            assertEquals(2000, result.size)
++            assertTrue(result.all { it.positions.size == 1 })
++            if (i > 3) times.add(t)
++        }
++        android.util.Log.i("MaydaSpeed","inventory_2000x1_us n=11 median=${times.sorted()[5]}")
++    }
++
+     private suspend fun seed(
+         business: BusinessId,
+         productCount: Int,

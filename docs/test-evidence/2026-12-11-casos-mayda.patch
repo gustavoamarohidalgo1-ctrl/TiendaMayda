@@ -1,0 +1,179 @@
+--- a/app/src/androidTest/java/com/facturastock/app/data/repository/ScannerCatalogQueryTest.kt
++++ b/app/src/androidTest/java/com/facturastock/app/data/repository/ScannerCatalogQueryTest.kt
+@@ -1,6 +1,9 @@
+ package com.facturastock.app.data.repository
+ 
+ import android.content.Context
++import com.facturastock.app.feature.common.resolveUnmatchedCatalogBarcode
++import com.facturastock.app.feature.common.CatalogScannerResult
++import com.facturastock.app.domain.usecase.canonicalGtinOrNull
+ import androidx.test.core.app.ApplicationProvider
+ import androidx.test.ext.junit.runners.AndroidJUnit4
+ import com.facturastock.app.core.id.UuidGenerator
+@@ -338,4 +341,61 @@
+         val UNIT_ID: UnitId = UnitId.from(UUID.fromString("00000000-0000-0000-0000-000000000921"))
+         val OTHER_UNIT_ID: UnitId = UnitId.from(UUID.fromString("00000000-0000-0000-0000-000000000922"))
+     }
++
++    @Test
++    fun maydaReviewCatalogScan() = runBlocking {
++        val price = com.facturastock.app.domain.model.Money.ofMinor(650L, CurrencyCode.of("PEN"))
++        val a = "7750001234616"
++        val b = "775000123461"
++        val scan = "75000123461"
++        assertTrue(requireNotNull(canonicalGtinOrNull(a)) != requireNotNull(canonicalGtinOrNull(b)))
++        val main = products.create(product(3,null,a).copy(name="Arroz integral", salePrice=price))
++        val twin = products.create(product(4,null,b).copy(name="Arroz blanco", salePrice=price))
++        val location = UUID.randomUUID().toString()
++        val business = BUSINESS_ID.value
++        database.inventoryLocationDao().insert(InventoryLocationEntity(location, business, "Principal", 1, 1))
++        val stock = database.inventoryDao()
++        stock.insertBalanceIfAbsent(InventoryBalanceEntity(business, main.productId.value, location, "2", "2", "PEN", 0, 1))
++        stock.insertBalanceIfAbsent(InventoryBalanceEntity(business, twin.productId.value, location, "3", "4", "PEN", 0, 1))
++        assertNull(products.findByBarcode(BUSINESS_ID, scan))
++        val match = products.resolveUnmatchedCatalogBarcode(BUSINESS_ID,scan)
++        assertTrue(match is CatalogScannerResult.Found)
++        assertEquals(main.productId, (match as CatalogScannerResult.Found).product.productId)
++        assertEquals("ARCHIVED",products.findById(twin.productId)?.status?.name)
++        assertNull(products.findById(twin.productId)?.barcode)
++        assertEquals("5", stock.listBalancesForProduct(business,main.productId.value).single().quantityOnHand)
++        assertEquals("0", stock.listBalancesForProduct(business,twin.productId.value).single().quantityOnHand)
++        assertEquals(2,stock.listMovementsByIdempotencyPattern("product-merge:v1:%").size)
++    }
++
++    @Test
++    fun maydaReviewCatalogCrossUnit() = runBlocking {
++        val price = com.facturastock.app.domain.model.Money.ofMinor(650L, CurrencyCode.of("PEN"))
++        val a = "7750001234616"
++        val b = "775000123461"
++        val scan = "75000123461"
++        assertTrue(requireNotNull(canonicalGtinOrNull(a)) != requireNotNull(canonicalGtinOrNull(b)))
++        val unit = UnitId.from(UUID(111L, 44L))
++        RoomUnitRepository(database.unitDao(), testDispatchers, clock).create(
++            UnitOfMeasure(unitId=unit,businessId=BUSINESS_ID,code="KGM",name="Kilogramo",createdAt=Instant.EPOCH,updatedAt=Instant.EPOCH)
++        )
++        val main = products.create(product(3,null,a).copy(name="Arroz integral", salePrice=price,unitId=unit))
++        val twin = products.create(product(4,null,b).copy(name="Arroz blanco", salePrice=price))
++        val location = UUID.randomUUID().toString()
++        val business = BUSINESS_ID.value
++        database.inventoryLocationDao().insert(InventoryLocationEntity(location, business, "Principal", 1, 1))
++        val stock = database.inventoryDao()
++        stock.insertBalanceIfAbsent(InventoryBalanceEntity(business, main.productId.value, location, "2", "2", "PEN", 0, 1))
++        stock.insertBalanceIfAbsent(InventoryBalanceEntity(business, twin.productId.value, location, "3", "4", "PEN", 0, 1))
++        assertNull(products.findByBarcode(BUSINESS_ID, scan))
++        val match = products.resolveUnmatchedCatalogBarcode(BUSINESS_ID,scan)
++        assertTrue(match is CatalogScannerResult.Found)
++        assertEquals(main.productId, (match as CatalogScannerResult.Found).product.productId)
++        assertEquals("ARCHIVED",products.findById(twin.productId)?.status?.name)
++        assertNull(products.findById(twin.productId)?.barcode)
++        assertEquals("5", stock.listBalancesForProduct(business,main.productId.value).single().quantityOnHand)
++        assertEquals("0", stock.listBalancesForProduct(business,twin.productId.value).single().quantityOnHand)
++        assertEquals(2,stock.listMovementsByIdempotencyPattern("product-merge:v1:%").size)
++    }
++
+ }
+--- a/app/src/androidTest/java/com/facturastock/app/data/repository/RoomSaleVoidRepositoryTest.kt
++++ b/app/src/androidTest/java/com/facturastock/app/data/repository/RoomSaleVoidRepositoryTest.kt
+@@ -631,4 +631,49 @@
+                 override val main: CoroutineDispatcher = Dispatchers.Unconfined
+             }
+     }
++
++    @Test
++    fun maydaReviewMixedCurrency() = runBlocking {
++        database.openHelper.writableDatabase.execSQL(
++            "UPDATE inventory_balances SET currencyCode='USD',version=version+1,updatedAt=updatedAt+1"
++        )
++        assertEquals("USD",balance().currencyCode)
++        val saleId = postSale()
++        assertDecimal("3", balance().quantityOnHand)
++        assertEquals(SaleVoidPreviewResult.InvalidHistory, repository.preview(BUSINESS, saleId))
++    }
++
++    @Test
++    fun maydaReviewZeroAmount() = runBlocking {
++        var cart = sales.createOrResume(BUSINESS, PEN).cart
++        cart = (sales.saveLine(BUSINESS, SaveSaleCartLineCommand(
++            cart.saleId, cart.version, productId = PRODUCT, locationId = LOCATION,
++            quantity = Quantity.of("0.004"), unitPrice = Money.ofMinor(100L,PEN)
++        )) as SaleCartMutationResult.Saved).cart
++        assertEquals(0L,cart.total.minorUnits)
++        assertEquals(CheckoutSaleResult.Posted(cart.saleId),sales.checkout(
++            BUSINESS,CheckoutSaleCommand(cart.saleId,cart.version,cart.contentHash)
++        ))
++        assertDecimal("4.996",balance().quantityOnHand)
++    }
++
++
++    @Test
++    fun maydaReviewLegacyBinding() = runBlocking {
++        database.cloudBusinessBindingDao().insert(
++            CloudBusinessBindingEntity(BUSINESS.value, UUID(91L, 91L).toString(), NOW, 0)
++        )
++        val local = RoomSaleRepository(database,AppClock { Instant.ofEpochMilli(NOW) },
++            UuidGenerator { UUID(ids.incrementAndGet(),ids.get()) },DISPATCHERS,
++            com.facturastock.app.data.sync.UnavailableRemoteSaleSyncRepository())
++        val cart = local.createOrResume(BUSINESS,PEN).cart
++        val command = SaveSaleCartLineCommand(cart.saleId,cart.version,productId=PRODUCT,locationId=LOCATION,
++            quantity=Quantity.of("1"),unitPrice=Money.ofMinor(500L,PEN))
++        val saved = (local.saveLine(BUSINESS,command) as SaleCartMutationResult.Saved).cart
++        val checkout = CheckoutSaleCommand(saved.saleId,saved.version,saved.contentHash)
++        repeat(2) { assertEquals(CheckoutSaleResult.OnlineRequired,local.checkout(BUSINESS,checkout)) }
++        assertTrue(database.saleDao().findPendingCheckout(saved.saleId.value) != null)
++        assertEquals(SaleCartMutationResult.CheckoutPending,local.saveLine(BUSINESS,command.copy(expectedVersion=saved.version)))
++        assertDecimal("5",balance().quantityOnHand)
++    }
+ }
+--- a/app/src/test/java/com/facturastock/app/feature/catalogs/CatalogsViewModelTest.kt
++++ b/app/src/test/java/com/facturastock/app/feature/catalogs/CatalogsViewModelTest.kt
+@@ -2673,4 +2673,22 @@
+     private companion object {
+         fun uuid(value: Long): UUID = UUID(0L, value)
+     }
++
++    @Test
++    fun maydaReviewUnitSelected() = runTest(context = mainDispatcherRule.dispatcher) {
++        val kilogram = units.create(unit(UnitId.from(uuid(970)), "KGM", "Kilogramo"))
++        assertEquals(unitId,requireNotNull(units.findByCode(businessId, "NIU")).unitId)
++        val viewModel = createViewModel(scannedArguments())
++        settleSearch()
++        fillScannedProduct(viewModel)
++        viewModel.onAction(Action.ProductNameChanged("Galletas envasadas"))
++        viewModel.onAction(Action.ProductQuantityChanged("12"))
++        runCurrent()
++        viewModel.onAction(Action.SaveForm)
++        runCurrent()
++        val write = registrations.single()
++        assertEquals(kilogram.unitId,write.product.unitId)
++        assertEquals(0,write.quantity.compareTo(BigDecimal("12")))
++    }
++
+ }
+--- a/app/src/test/java/com/facturastock/app/feature/sales/SalesViewModelTest.kt
++++ b/app/src/test/java/com/facturastock/app/feature/sales/SalesViewModelTest.kt
+@@ -5351,4 +5351,25 @@
+ 
+         fun uuid(value: Long): UUID = UUID(0L, value)
+     }
++
++    @Test
++    fun maydaReviewExactProduct() = runTest(context = mainDispatcherRule.dispatcher) {
++        val short = "753176004930"
++        val full = "7753176004930"
++        val viewModel = createReadyViewModel(cart(withLine = false), productBarcode = short)
++        val main = seedAdditionalProduct(50L, full,name="Jabón neutro")
++        val exact = requireNotNull(products.findById(PRODUCT_ID))
++        assertTrue(exact.name != main.name)
++        assertEquals(short,exact.barcode)
++        val saved = cart(withLine = true).let {
++            it.copy(lines = listOf(it.lines.single().copy(productId = main.productId, productName = main.name, barcode = full)))
++        }
++        sales.saveLineHandler = { SaleCartMutationResult.Saved(saved) }
++        viewModel.onAction(SalesContract.Action.BarcodeScanned(short))
++        runCurrent()
++        assertEquals(main.productId,sales.saveLineCalls.single().productId)
++        assertNull(sales.saveLineCalls.single().barcodeRecovery)
++        assertTrue(viewModel.uiState.value.barcodeSuggestions.isEmpty())
++    }
++
+ }

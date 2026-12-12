@@ -1,0 +1,96 @@
+--- a/app/src/androidTest/java/com/facturastock/app/data/repository/RoomCloudBusinessBindingMigrationIntegrationTest.kt
++++ b/app/src/androidTest/java/com/facturastock/app/data/repository/RoomCloudBusinessBindingMigrationIntegrationTest.kt
+@@ -1,7 +1,6 @@
+ package com.facturastock.app.data.repository
+ 
+ import android.content.Context
+-import androidx.room.Room
+ import androidx.room.testing.MigrationTestHelper
+ import androidx.sqlite.db.SupportSQLiteDatabase
+ import androidx.test.core.app.ApplicationProvider
+@@ -9,8 +8,9 @@
+ import androidx.test.platform.app.InstrumentationRegistry
+ import com.facturastock.app.core.coroutines.DispatcherProvider
+ import com.facturastock.app.core.id.UuidGenerator
++import com.facturastock.app.data.local.FACTURA_STOCK_DATABASE_SCHEMA_VERSION
+ import com.facturastock.app.data.local.FacturaStockDatabase
+-import com.facturastock.app.data.local.postingPersistenceCallback
++import com.facturastock.app.data.local.FailClosedSQLiteOpenHelperFactory
+ import com.facturastock.app.domain.model.OutboxOperationStatus
+ import com.facturastock.app.domain.model.PurchaseStatus
+ import com.facturastock.app.domain.model.id.BusinessId
+@@ -54,7 +54,7 @@
+     fun migrate19ThenFirstLinkClaimsAndCompletesSameNeverAttemptedPurchase() = runBlocking {
+         seedV19Database(ELIGIBLE_DATABASE, attemptCount = 0)
+         database = migrateToCurrentVersion(ELIGIBLE_DATABASE)
+-        assertEquals(24, database.openHelper.readableDatabase.version)
++        assertEquals(FACTURA_STOCK_DATABASE_SCHEMA_VERSION, database.openHelper.readableDatabase.version)
+ 
+         val outboxDao = database.outboxOperationDao()
+         val migrated = requireNotNull(outboxDao.findById(OPERATION_ID))
+@@ -178,17 +178,7 @@
+     }
+ 
+     private fun migrateToCurrentVersion(databaseName: String): FacturaStockDatabase =
+-        Room.databaseBuilder(context, FacturaStockDatabase::class.java, databaseName)
+-            .addMigrations(
+-                FacturaStockDatabase.MIGRATION_19_20,
+-                FacturaStockDatabase.MIGRATION_20_21,
+-                FacturaStockDatabase.MIGRATION_21_22,
+-                FacturaStockDatabase.MIGRATION_22_23,
+-                FacturaStockDatabase.MIGRATION_23_24,
+-                FacturaStockDatabase.MIGRATION_24_25,
+-            )
+-            .addCallback(postingPersistenceCallback)
+-            .build()
++        FacturaStockDatabase.buildNamed(context, FailClosedSQLiteOpenHelperFactory(), databaseName)
+             .also { it.openHelper.writableDatabase }
+ 
+     private fun bindingRepository() = RoomCloudBusinessBindingRepository(
+--- a/app/src/androidTest/java/com/facturastock/app/data/repository/InvoiceDraftRepositoryTest.kt
++++ b/app/src/androidTest/java/com/facturastock/app/data/repository/InvoiceDraftRepositoryTest.kt
+@@ -398,6 +398,7 @@
+     fun soleInvoiceScanRetakeAtomicallyReplacesReviewedPhotoAndInvalidatesAllDerivedState() =
+         runBlocking {
+             seedBusiness()
++            seedUnrelatedCatalogAndPurchase()
+             val fixture = seedStaleImageDerivedState(
+                 draftSeed = 60,
+                 imageSeeds = listOf(601),
+@@ -445,6 +446,7 @@
+     fun soleInvoiceScanRetakeRejectsMultipageReviewAndRollsBackWithoutDeletingEvidence() =
+         runBlocking {
+             seedBusiness()
++            seedUnrelatedCatalogAndPurchase()
+             val fixture = seedStaleImageDerivedState(
+                 draftSeed = 61,
+                 imageSeeds = listOf(611, 612),
+--- a/app/src/androidTest/java/com/facturastock/app/data/restore/FullDeviceSnapshotSQLitePreflightTest.kt
++++ b/app/src/androidTest/java/com/facturastock/app/data/restore/FullDeviceSnapshotSQLitePreflightTest.kt
+@@ -8,7 +8,7 @@
+ import androidx.test.platform.app.InstrumentationRegistry
+ import com.facturastock.app.data.local.FACTURA_STOCK_DATABASE_SCHEMA_VERSION
+ import com.facturastock.app.data.local.FACTURA_STOCK_ROOM_IDENTITY_HASH_V24
+-import com.facturastock.app.data.local.FACTURA_STOCK_ROOM_IDENTITY_HASH_V27
++import com.facturastock.app.data.local.expectedFacturaStockRoomIdentityHash
+ import com.facturastock.app.data.local.FailClosedSQLiteOpenHelperFactory
+ import com.facturastock.app.data.local.FacturaStockDatabase
+ import java.nio.file.Files
+@@ -43,7 +43,7 @@
+             FACTURA_STOCK_DATABASE_SCHEMA_VERSION,
+             result.evidence.sourceDatabaseSchemaVersion,
+         )
+-        assertEquals(FACTURA_STOCK_ROOM_IDENTITY_HASH_V27, result.evidence.sourceRoomIdentityHash)
++        assertEquals(requireNotNull(expectedFacturaStockRoomIdentityHash(FACTURA_STOCK_DATABASE_SCHEMA_VERSION)), result.evidence.sourceRoomIdentityHash)
+         assertEquals(listOf("ok"), result.evidence.integrityCheckRows)
+         assertEquals(0L, result.evidence.foreignKeyViolationCount)
+         assertEquals(fixture.counts, result.evidence.tableRowCounts)
+@@ -167,7 +167,7 @@
+         return fixtureForExistingDatabase(
+             databasePath = databasePath,
+             schemaVersion = FACTURA_STOCK_DATABASE_SCHEMA_VERSION,
+-            identityHash = FACTURA_STOCK_ROOM_IDENTITY_HASH_V27,
++            identityHash = requireNotNull(expectedFacturaStockRoomIdentityHash(FACTURA_STOCK_DATABASE_SCHEMA_VERSION)),
+         )
+     }
+ 
